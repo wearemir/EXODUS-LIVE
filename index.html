@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#080808" />
+  <title>EXODUS LIVE</title>
+</head>
+<body>
+  <div id="app">
+    <header class="topbar">
+      <div class="brand"><span class="brand-mark">EXODUS</span><span class="brand-sub">LIVE / VIRTUAL PRODUCTION</span></div>
+      <div class="status"><i id="status-dot"></i><span id="status-text">STANDBY</span></div>
+    </header>
+    <main class="workspace">
+      <section class="preview-wrap">
+        <div class="preview-head"><span>PROGRAM OUTPUT</span><span>CAM 01 · AUDIENCE WIDE · 1080P</span></div>
+        <div id="stage-frame"><canvas id="stage"></canvas><div class="preview-overlay" id="preview-message">CONNECT A CAMERA TO ENTER THE STAGE</div><div class="live-badge" id="live-badge">● LIVE</div></div>
+        <div class="transport"><button id="start-camera" class="primary">CONNECT CAMERA</button><button id="start-audio">CONNECT MUSIC</button><button id="go-live" class="live-button">GO LIVE</button><button id="fullscreen">FULLSCREEN</button></div>
+      </section>
+      <aside class="controls">
+        <div class="panel-title">PRODUCTION CONTROL</div>
+        <section class="control-group"><h3>CAMERA INPUT</h3><select id="camera-select"><option value="">Select camera…</option></select><label class="toggle"><input id="key-enabled" type="checkbox" checked><span>Green screen removal</span></label><label>Key strength <output id="key-value">0.32</output><input id="key-strength" type="range" min="0.08" max="0.65" step="0.01" value="0.32"></label><label>Spill reduction <output id="spill-value">0.35</output><input id="spill-strength" type="range" min="0" max="1" step="0.01" value="0.35"></label></section>
+        <section class="control-group"><h3>STAGE LIGHTING</h3><label>Intensity <output id="light-value">70%</output><input id="light-intensity" type="range" min="0" max="100" value="70"></label><label class="toggle"><input id="reactive" type="checkbox" checked><span>React to music</span></label><div class="chips"><span>INDUSTRIAL / RED</span><span>STAGE 001</span></div></section>
+        <section class="control-group"><h3>PERFORMANCE</h3><div class="meter"><span id="audio-meter"></span></div><small id="audio-status">Music input not connected</small><p class="hint">For best results, use a well-lit green screen with the green evenly spread behind you.</p></section>
+        <footer>EXODUS LIVE <span>BUILD 0.1.0 · PREVIEW</span></footer>
+      </aside>
+    </main>
+  </div>
+  <video id="camera-video" autoplay playsinline muted></video>
+  <script type="module" src="/src/renderer.js"></script>
+</body>
+</html>
