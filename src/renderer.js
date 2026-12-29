@@ -1,0 +1,157 @@
+import * as THREE from 'three';
+import './style.css';
+
+const canvas = document.querySelector('#stage');
+const video = document.querySelector('#camera-video');
+const message = document.querySelector('#preview-message');
+const statusText = document.querySelector('#status-text');
+const statusDot = document.querySelector('#status-dot');
+const liveBadge = document.querySelector('#live-badge');
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0x08090d);
+scene.fog = new THREE.FogExp2(0x08090d, 0.025);
+const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 120);
+camera.position.set(0, 5.2, 20);
+camera.lookAt(0, 3.5, -1);
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
+renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
+renderer.outputColorSpace = THREE.SRGBColorSpace;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.12;
+
+scene.add(new THREE.AmbientLight(0x6d2630, 1.15));
+const redLight = new THREE.PointLight(0xff172c, 190, 38, 2); redLight.position.set(-7, 8, 1); scene.add(redLight);
+const warmLight = new THREE.PointLight(0xff6b35, 150, 35, 2); warmLight.position.set(7, 7, -3); scene.add(warmLight);
+const whiteLight = new THREE.SpotLight(0xffe2d1, 220, 45, Math.PI / 5, .5, 1.2); whiteLight.position.set(0, 13, 7); whiteLight.target.position.set(0, 2, -4); scene.add(whiteLight, whiteLight.target);
+
+function box(w,h,d,x,y,z,color,rough=.75,metal=.25) {
+  const m = new THREE.Mesh(new THREE.BoxGeometry(w,h,d), new THREE.MeshStandardMaterial({color,roughness:rough,metalness:metal}));
+  m.position.set(x,y,z); scene.add(m); return m;
+}
+function beam(x1,y1,z1,x2,y2,z2,color,opacity=.22) {
+  const a = new THREE.Vector3(x1,y1,z1), b = new THREE.Vector3(x2,y2,z2);
+  const dir = new THREE.Vector3().subVectors(b,a);
+  const mesh = new THREE.Mesh(new THREE.CylinderGeometry(.035, .48, dir.length(), 12, 1, true), new THREE.MeshBasicMaterial({color,transparent:true,opacity,depthWrite:false,side:THREE.DoubleSide}));
+  mesh.position.copy(a).add(b).multiplyScalar(.5); mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),dir.normalize()); scene.add(mesh); return mesh;
+}
+
+// Industrial container stage and steel truss.
+const dark = 0x17191d, steel = 0x30343a;
+box(25, .45, 13, 0, -.2, -4, 0x090a0c);
+for (let side of [-1,1]) {
+  box(5.2, 4.8, 3.8, side*9.2, 2.4, -6.5, dark);
+  for(let i=0;i<4;i++) box(.055,4.6,.06,side*9.2-2+i*1.35,2.4,-4.52,0x55545a);
+  for(let y=1;y<4;y++) box(5.1,.045,.06,side*9.2,y,-4.5,0x55545a);
+  box(.22,8,.22,side*6.4,4,-5.5,steel); box(.22,8,.22,side*12,4,-5.5,steel);
+}
+for(let y of [0,7.8]) box(24,.22,.22,0,y,-5.5,steel);
+for(let x=-12;x<12;x+=2) box(.12,.12,2,x,7.8,-5.5,0x62636a);
+
+// Central LED wall and its frame.
+box(9.2,6.2,.35,0,5,-7.1,0x2b1118,.35,.5);
+box(8.65,5.65,.12,0,5,-6.86,0x160b10,.25,.2);
+const led = new THREE.Mesh(new THREE.PlaneGeometry(8.45,5.45), new THREE.MeshBasicMaterial({color:0xff341e}));
+led.position.set(0,5,-6.77); scene.add(led);
+const ledGlow = new THREE.PointLight(0xff321f, 85, 18); ledGlow.position.set(0,5,-4.8); scene.add(ledGlow);
+for(let x=-5;x<=5;x+=.5){ box(.035,6.5,.05,x,4.8,-6.5, x%1===0?0x9b2529:0x373036); }
+for(let x of [-6.1,6.1]) box(.3,8,.3,x,4,-5.5,0x090a0d);
+
+// DJ booth, monitors and deck silhouettes.
+box(7.4,1.15,1.25,0,1.1,-2.9,0x101114,.35,.65);
+box(7.1,.13,.08,0,1.2,-2.22,0xff3b20,.3,.4);
+for(let x of [-2.5,-.85,.85,2.5]) {
+  const deck = new THREE.Mesh(new THREE.CylinderGeometry(.57,.57,.12,48),new THREE.MeshStandardMaterial({color:0x08090b,metalness:.75,roughness:.3}));
+  deck.rotation.x=Math.PI/2; deck.position.set(x,1.85,-2.8); scene.add(deck);
+}
+box(1.1,.22,.75,0,1.75,-2.8,0x26272a,.35,.8);
+
+// Crowd: varied dark silhouettes in staggered rows, foreground kept as a dark frame.
+const crowd = new THREE.Group(); scene.add(crowd);
+const crowdMat = new THREE.MeshStandardMaterial({color:0x090a0c,roughness:1});
+for(let row=0;row<8;row++) {
+  const z=1.5+row*1.05, count=17+row*3;
+  for(let i=0;i<count;i++) {
+    const x=(i-(count-1)/2)*(.63+row*.035)+(Math.random()-.5)*.18;
+    const h=.95+Math.random()*.55, r=.18+Math.random()*.07;
+    const person=new THREE.Group();
+    const body=new THREE.Mesh(new THREE.CapsuleGeometry(r,h*.48,3,6),crowdMat); body.position.y=h*.48+.25; person.add(body);
+    const head=new THREE.Mesh(new THREE.SphereGeometry(r*.72,8,6),crowdMat); head.position.y=h+.28; person.add(head);
+    if(Math.random()>.73) {
+      const arm=new THREE.Mesh(new THREE.CylinderGeometry(.045,.06,.95,6),crowdMat);
+      arm.position.set((Math.random()>.5?1:-1)*.35,h+.65,0); arm.rotation.z=(Math.random()>.5?-.5:.5); person.add(arm);
+    }
+    person.position.set(x,0,z); crowd.add(person);
+  }
+}
+
+const laserGroup = new THREE.Group(); scene.add(laserGroup);
+for(let i=0;i<14;i++) {
+  const x=-11+i*1.7;
+  laserGroup.add(beam(x,8.2,-5.2,(Math.random()-.5)*13,0.5,12,i%2?0xff273c:0xff9a54,.16));
+}
+const spotBeams=[];
+for(let i=0;i<6;i++) spotBeams.push(beam(-10+i*4,8,-5,(-8+i*3.2),.2,12,0xff273c,.1));
+
+// Live camera plane with chroma-key shader.
+const videoTexture = new THREE.VideoTexture(video);
+videoTexture.colorSpace = THREE.SRGBColorSpace;
+const keyMaterial = new THREE.ShaderMaterial({
+  uniforms:{uVideo:{value:videoTexture},uEnabled:{value:1},uThreshold:{value:.32},uSpill:{value:.35}},
+  vertexShader:`varying vec2 vUv; void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
+  fragmentShader:`uniform sampler2D uVideo; uniform float uEnabled; uniform float uThreshold; uniform float uSpill; varying vec2 vUv;
+  void main(){vec4 c=texture2D(uVideo,vUv); float green=max(0.0,c.g-max(c.r,c.b)); float key=smoothstep(uThreshold,uThreshold+0.12,green)*uEnabled;
+  float spill=clamp((c.g-max(c.r,c.b))*uSpill,0.0,0.35); c.g-=spill; if(key>0.97) discard; gl_FragColor=vec4(c.rgb,1.0-key);}`,
+  transparent:true, depthWrite:false, side:THREE.DoubleSide
+});
+const djPlane = new THREE.Mesh(new THREE.PlaneGeometry(3.9,4.8),keyMaterial);
+djPlane.position.set(0,3.25,-2.05); scene.add(djPlane);
+
+let stream=null, audioStream=null, audioContext=null, analyser=null, audioData=null, energy=0, live=false;
+const $=id=>document.getElementById(id);
+async function refreshCameras(){
+  try { const devices=await navigator.mediaDevices.enumerateDevices(); const cams=devices.filter(d=>d.kind==='videoinput'); $('camera-select').innerHTML='<option value="">Select camera…</option>'+cams.map((d,i)=>`<option value="${d.deviceId}">${d.label||'Camera '+(i+1)}</option>`).join(''); if(cams.length===1)$('camera-select').value=cams[0].deviceId; } catch(e){}
+}
+async function connectCamera(){
+  try {
+    if(stream) stream.getTracks().forEach(t=>t.stop());
+    const id=$('camera-select').value;
+    stream=await navigator.mediaDevices.getUserMedia({video:{deviceId:id?{exact:id}:undefined,width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30,max:30}},audio:false});
+    video.srcObject=stream; await video.play(); message.classList.add('hidden'); statusText.textContent='CAMERA CONNECTED'; statusDot.classList.add('on'); await refreshCameras();
+  } catch(e){ message.textContent='CAMERA ACCESS FAILED — CHECK WINDOWS CAMERA PERMISSIONS'; console.error(e); }
+}
+async function connectAudio(){
+  try {
+    audioStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false},video:false});
+    audioContext=new AudioContext(); analyser=audioContext.createAnalyser(); analyser.fftSize=1024;
+    audioContext.createMediaStreamSource(audioStream).connect(analyser); audioData=new Uint8Array(analyser.frequencyBinCount);
+    $('audio-status').textContent='Music input connected'; $('start-audio').textContent='MUSIC CONNECTED';
+  } catch(e){ $('audio-status').textContent='Audio input unavailable — select a permitted input in Windows.'; console.error(e); }
+}
+function resize(){const w=canvas.clientWidth,h=canvas.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
+new ResizeObserver(resize).observe(canvas);
+$('start-camera').addEventListener('click',connectCamera);
+$('camera-select').addEventListener('change',connectCamera);
+$('start-audio').addEventListener('click',connectAudio);
+$('key-enabled').addEventListener('change',e=>keyMaterial.uniforms.uEnabled.value=e.target.checked?1:0);
+$('key-strength').addEventListener('input',e=>{keyMaterial.uniforms.uThreshold.value=+e.target.value;$('key-value').textContent=e.target.value});
+$('spill-strength').addEventListener('input',e=>{keyMaterial.uniforms.uSpill.value=+e.target.value;$('spill-value').textContent=e.target.value});
+$('light-intensity').addEventListener('input',e=>{$('light-value').textContent=e.target.value+'%';redLight.intensity=+e.target.value*2.1;warmLight.intensity=+e.target.value*1.6});
+$('go-live').addEventListener('click',()=>{live=!live;liveBadge.style.display=live?'block':'none';$('go-live').textContent=live?'END LIVE':'GO LIVE';statusText.textContent=live?'ON AIR':'STANDBY';statusDot.classList.toggle('on',live)});
+$('fullscreen').addEventListener('click',()=>document.querySelector('#stage-frame').requestFullscreen?.());
+refreshCameras();
+function animate(t){
+  requestAnimationFrame(animate);
+  if(analyser){analyser.getByteFrequencyData(audioData);let sum=0;for(let i=0;i<120;i++)sum+=audioData[i];energy=(sum/120)/255;$('audio-meter').style.width=Math.round(energy*100)+'%';}
+  const reactive=$('reactive').checked?energy:0;
+  const pulse=1+reactive*2.6;
+  redLight.intensity=Number($('light-intensity').value)*2.1*pulse;
+  warmLight.intensity=Number($('light-intensity').value)*1.45*(1+reactive);
+  ledGlow.intensity=45+reactive*180;
+  led.material.color.setRGB(1,.08+reactive*.38,.04+reactive*.15);
+  laserGroup.rotation.y=Math.sin(t*.00022)*.12;
+  spotBeams.forEach((b,i)=>{b.rotation.z=Math.sin(t*.00045+i)*.08;});
+  crowd.children.forEach((p,i)=>{p.position.y=Math.max(0,Math.sin(t*.004+i*1.7)*.055+reactive*.12);});
+  renderer.render(scene,camera);
+}
+requestAnimationFrame(animate);
