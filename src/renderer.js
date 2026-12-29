@@ -10,9 +10,11 @@ const liveBadge = document.querySelector('#live-badge');
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x08090d);
 scene.fog = new THREE.FogExp2(0x08090d, 0.025);
-const camera = new THREE.PerspectiveCamera(42, 16 / 9, 0.1, 120);
-camera.position.set(0, 5.2, 20);
-camera.lookAt(0, 3.5, -1);
+// Primary broadcast composition: long-lens view from deep in the crowd.
+ // Narrow field of view gives the compressed, distant festival-camera look.
+const camera = new THREE.PerspectiveCamera(20, 16 / 9, 0.1, 180);
+camera.position.set(0, 8.4, 42);
+camera.lookAt(0, 3.7, -5.2);
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 1.5));
 renderer.setSize(canvas.clientWidth, canvas.clientHeight, false);
