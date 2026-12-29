@@ -53,9 +53,23 @@ for(let x=-12;x<12;x+=2) box(.12,.12,2,x,7.8,-5.5,0x62636a);
 // Central LED wall and its frame.
 box(9.2,6.2,.35,0,5,-7.1,0x2b1118,.35,.5);
 box(8.65,5.65,.12,0,5,-6.86,0x160b10,.25,.2);
-const led = new THREE.Mesh(new THREE.PlaneGeometry(8.45,5.45), new THREE.MeshBasicMaterial({color:0xff341e}));
+// Animated LED content: a high-contrast EXODUS visual rather than a flat colour.
+const ledCanvas = document.createElement('canvas');
+ledCanvas.width = 1024; ledCanvas.height = 640;
+const ledCtx = ledCanvas.getContext('2d');
+const ledTexture = new THREE.CanvasTexture(ledCanvas);
+ledTexture.colorSpace = THREE.SRGBColorSpace;
+const led = new THREE.Mesh(new THREE.PlaneGeometry(8.45,5.45), new THREE.MeshBasicMaterial({map:ledTexture}));
 led.position.set(0,5,-6.77); scene.add(led);
 const ledGlow = new THREE.PointLight(0xff321f, 85, 18); ledGlow.position.set(0,5,-4.8); scene.add(ledGlow);
+
+// Narrow side LED columns add scale without distracting from the central screen.
+const sideScreens = [];
+for (const x of [-5.35,5.35]) {
+  const panel = new THREE.Mesh(new THREE.PlaneGeometry(1.05,4.8), new THREE.MeshBasicMaterial({color:0x9c101d}));
+  panel.position.set(x,4.9,-6.72); scene.add(panel); sideScreens.push(panel);
+}
+
 for(let x=-5;x<=5;x+=.5){ box(.035,6.5,.05,x,4.8,-6.5, x%1===0?0x9b2529:0x373036); }
 for(let x of [-6.1,6.1]) box(.3,8,.3,x,4,-5.5,0x090a0d);
 
@@ -150,7 +164,30 @@ function animate(t){
   redLight.intensity=Number($('light-intensity').value)*2.1*pulse;
   warmLight.intensity=Number($('light-intensity').value)*1.45*(1+reactive);
   ledGlow.intensity=45+reactive*180;
-  led.material.color.setRGB(1,.08+reactive*.38,.04+reactive*.15);
+  // Draw a pulsing industrial waveform on the main LED wall.
+  const beat = .5 + .5 * Math.sin(t * .006);
+  const ctx = ledCtx;
+  ctx.fillStyle = '#090609'; ctx.fillRect(0,0,1024,640);
+  const glow = 0.35 + reactive * 1.8 + beat * .25;
+  const gradient = ctx.createRadialGradient(512,320,20,512,320,520);
+  gradient.addColorStop(0, `rgba(255,35,24,${Math.min(.95,glow)})`);
+  gradient.addColorStop(.55, 'rgba(91,5,18,.72)');
+  gradient.addColorStop(1, '#050507');
+  ctx.fillStyle = gradient; ctx.fillRect(0,0,1024,640);
+  ctx.save(); ctx.translate(512,320);
+  ctx.strokeStyle = 'rgba(255,105,65,.72)'; ctx.lineWidth = 3 + reactive * 5;
+  for(let ring=0;ring<7;ring++) {
+    ctx.beginPath();
+    const radius = 65 + ring * 42 + beat * 14 + reactive * 35;
+    ctx.ellipse(0,0,radius*1.35,radius*.72,0,0,Math.PI*2); ctx.stroke();
+  }
+  ctx.restore();
+  ctx.fillStyle = '#fff1e9'; ctx.textAlign = 'center'; ctx.font = '900 104px Arial';
+  ctx.fillText('EXODUS',512,350);
+  ctx.fillStyle = '#ff5738'; ctx.font = 'bold 24px Arial'; ctx.letterSpacing = '12px';
+  ctx.fillText('LIVE • INDUSTRIAL STAGE',512,405);
+  ledTexture.needsUpdate = true;
+  sideScreens.forEach((panel,i)=>panel.material.color.setHSL(.98,.9,.18 + reactive*.3 + beat*.08));
   laserGroup.rotation.y=Math.sin(t*.00022)*.12;
   spotBeams.forEach((b,i)=>{b.rotation.z=Math.sin(t*.00045+i)*.08;});
   crowd.children.forEach((p,i)=>{p.position.y=Math.max(0,Math.sin(t*.004+i*1.7)*.055+reactive*.12);});
