@@ -1,5 +1,4 @@
-const { app, BrowserWindow } = require('electron');
-const path = require('node:path');
+const { app, BrowserWindow, session } = require('electron');
 function createWindow() {
   const win = new BrowserWindow({
     width: 1500, height: 940, minWidth: 1050, minHeight: 700,
@@ -11,6 +10,12 @@ function createWindow() {
 }
 app.whenReady().then(() => {
   app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+  session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
+    callback(['media', 'mediaKeySystem'].includes(permission));
+  });
+  session.defaultSession.setPermissionCheckHandler((_webContents, permission) => {
+    return ['media', 'mediaKeySystem'].includes(permission);
+  });
   createWindow();
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
 });
