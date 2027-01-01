@@ -15,3 +15,8 @@
 .control-group .toggle input{width:15px;height:15px}
 .control-group input[type=range]{cursor:pointer}
 #stage-preset{border-color:#5b302d}
+
+#visual-file{display:block;width:100%;max-width:100%;margin:9px 0;color:#bdb4b5;font-size:10px}
+#visual-file::file-selector-button{margin-right:9px;padding:8px 10px;background:#211416;border:1px solid #71352f;color:#f0dedd;cursor:pointer}
+#visual-status{display:block;margin-top:9px;color:#b7a09e;overflow-wrap:anywhere}
+#visual-clear{height:34px;padding:0 10px;font-size:9px;margin-top:8px}
