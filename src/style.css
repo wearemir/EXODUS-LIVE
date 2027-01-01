@@ -20,3 +20,5 @@
 #visual-file::file-selector-button{margin-right:9px;padding:8px 10px;background:#211416;border:1px solid #71352f;color:#f0dedd;cursor:pointer}
 #visual-status{display:block;margin-top:9px;color:#b7a09e;overflow-wrap:anywhere}
 #visual-clear{height:34px;padding:0 10px;font-size:9px;margin-top:8px}
+
+.audio-file-transport{display:flex;gap:8px;margin:10px 0}.audio-file-transport button{height:34px;flex:1}#file-audio-input{display:block;width:100%;max-width:100%;margin:9px 0;color:#bdb4b5;font-size:10px}#file-audio-input::file-selector-button{margin-right:9px;padding:8px 10px;background:#211416;border:1px solid #71352f;color:#f0dedd;cursor:pointer}#file-seek{margin:12px 0 5px}#file-audio-status{display:block;margin-top:9px;overflow-wrap:anywhere}
