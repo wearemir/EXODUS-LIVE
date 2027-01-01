@@ -61,7 +61,7 @@ const ledTexture = new THREE.CanvasTexture(ledCanvas);
 ledTexture.colorSpace = THREE.SRGBColorSpace;
 const led = new THREE.Mesh(new THREE.PlaneGeometry(8.45,5.45), new THREE.MeshBasicMaterial({map:ledTexture}));
 led.position.set(0,5,-6.77); scene.add(led);
-let customVisualTexture=null, customVisualUrl=null, customVisualActive=false;
+let customVisualTexture=null, customVisualUrl=null, customVisualActive=false, visualAnalyser=null, visualAudioContext=null, visualAudioData=null, visualEnergy=0, lastVisualSample=0, visualBrightness=0, visualBrightnessTarget=0;
 const customVisualVideo=document.createElement('video');
 customVisualVideo.loop=true; customVisualVideo.muted=true; customVisualVideo.playsInline=true; customVisualVideo.preload='auto';
 customVisualVideo.addEventListener('ended',()=>{if($('visual-loop')?.checked){customVisualVideo.currentTime=0;customVisualVideo.play().catch(()=>{});}});
@@ -244,6 +244,13 @@ $('visual-file').addEventListener('change',async e=>{
       customVisualVideo.load();
     });
     await customVisualVideo.play();
+    if(visualAudioContext && visualAudioContext.state!=='closed') await visualAudioContext.close();
+    visualAudioContext=new AudioContext();
+    const visualSource=visualAudioContext.createMediaElementSource(customVisualVideo);
+    visualAnalyser=visualAudioContext.createAnalyser(); visualAnalyser.fftSize=512; visualAnalyser.smoothingTimeConstant=.72;
+    visualSource.connect(visualAnalyser);
+    if($('visual-audio').checked) visualSource.connect(visualAudioContext.destination);
+    visualAudioData=new Uint8Array(visualAnalyser.frequencyBinCount);
     if(customVisualTexture)customVisualTexture.dispose();
     customVisualTexture=new THREE.VideoTexture(customVisualVideo);
     customVisualTexture.colorSpace=THREE.SRGBColorSpace;
@@ -254,7 +261,8 @@ $('visual-file').addEventListener('change',async e=>{
   }catch(err){$('visual-status').textContent=err.message||'Could not play this video.';console.error(err);}
 });
 $('visual-loop').addEventListener('change',e=>{customVisualVideo.loop=e.target.checked;});
-$('visual-audio').addEventListener('change',e=>{customVisualVideo.muted=!e.target.checked;});
+$('visual-audio').addEventListener('change',e=>{customVisualVideo.muted=!e.target.checked;if(visualAudioContext)visualAudioContext.resume().catch(()=>{});});
+$('sync-sensitivity').addEventListener('input',e=>$('sync-sensitivity-value').textContent=e.target.value+'%');
 $('visual-clear').addEventListener('click',()=>{
   customVisualVideo.pause();customVisualVideo.removeAttribute('src');customVisualVideo.load();
   if(customVisualUrl)URL.revokeObjectURL(customVisualUrl);customVisualUrl=null;
@@ -267,7 +275,26 @@ refreshDevices();
 function animate(t){
   requestAnimationFrame(animate);
   if(analyser){analyser.getByteFrequencyData(audioData);let sum=0;for(let i=0;i<120;i++)sum+=audioData[i];energy=(sum/120)/255;$('audio-meter').style.width=Math.round(energy*100)+'%';}
-  const reactive=$('reactive').checked?energy:0;
+  let videoReactive=0;
+  if(customVisualActive && $('sync-video').checked && customVisualVideo.readyState>=2 && t-lastVisualSample>90){
+    lastVisualSample=t;
+    try{
+      const sampleCanvas=animate.sampleCanvas||(animate.sampleCanvas=document.createElement('canvas'));
+      sampleCanvas.width=32; sampleCanvas.height=18;
+      const sampleCtx=sampleCanvas.getContext('2d',{willReadFrequently:true});
+      sampleCtx.drawImage(customVisualVideo,0,0,32,18);
+      const pixels=sampleCtx.getImageData(0,0,32,18).data; let total=0;
+      for(let i=0;i<pixels.length;i+=4) total+=(pixels[i]*.2126+pixels[i+1]*.7152+pixels[i+2]*.0722)/255;
+      visualBrightnessTarget=total/(pixels.length/4);
+    }catch(_){visualBrightnessTarget=visualBrightness;}
+  }
+  visualBrightness+=(visualBrightnessTarget-visualBrightness)*.18;
+  if(visualAnalyser && customVisualActive){visualAnalyser.getByteFrequencyData(visualAudioData);let total=0;for(let i=0;i<visualAudioData.length;i++)total+=visualAudioData[i];visualEnergy=(total/visualAudioData.length)/255;}
+  const sensitivity=Number($('sync-sensitivity').value)/75;
+  const musicSync=$('sync-music').checked?energy:0;
+  const visualSync=$('sync-video').checked&&customVisualActive?Math.max(visualEnergy,Math.max(0,visualBrightness-.35)*.8):0;
+  const reactive=$('reactive').checked?Math.max(musicSync,visualSync)*sensitivity:0;
+  $('sync-status').textContent=customVisualActive&&$('sync-video').checked?'Visual analysis active':$('sync-music').checked&&analyser?'Music analysis active':'Waiting for enabled sync source';
   const pulse=1+reactive*2.6;
   redLight.intensity=Number($('light-intensity').value)*2.1*pulse;
   warmLight.intensity=Number($('light-intensity').value)*1.45*(1+reactive);
@@ -298,14 +325,16 @@ function animate(t){
   ledTexture.needsUpdate = true;
   }
   if(!customVisualActive) sideScreens.forEach((panel,i)=>panel.material.color.setHSL(.98,.9,.18 + reactive*.3 + beat*.08));
-  laserGroup.rotation.y=Math.sin(t*.00022)*.12;
-  spotBeams.forEach((b,i)=>{b.rotation.z=Math.sin(t*.00045+i)*.08;});
+  const syncPulse=Math.min(1.8,reactive*1.8);
+  laserGroup.rotation.y=Math.sin(t*(.00016+syncPulse*.00055))*(.12+syncPulse*.16);
+  laserGroup.rotation.x=Math.sin(t*(.00012+syncPulse*.0004))*(.025+syncPulse*.07);
+  spotBeams.forEach((b,i)=>{b.rotation.z=Math.sin(t*(.00028+syncPulse*.0007)+i*1.3)*(.08+syncPulse*.18);});
   const motion=Number($('crowd-motion').value)/75;
   crowd.children.forEach((p,i)=>{p.position.y=Math.max(0,Math.sin(t*.004*motion+i*1.7)*.055*motion+reactive*.12*motion);});
   smokePuffs.forEach(({mesh,baseY,phase})=>{mesh.position.y=baseY+((t*.00055+phase)%1)*1.8;mesh.position.x+=Math.sin(t*.0004+phase)*.0015;mesh.material.opacity=$('smoke-enabled').checked?.1:0;});
   const strobe=$('strobes-enabled').checked;
-  if(strobe) whiteLight.intensity=220+(Math.sin(t*.035)>0.82?620:0);
-  else whiteLight.intensity=220;
+  if(strobe) whiteLight.intensity=220+(Math.sin(t*(.012+reactive*.09))>(.92-reactive*.12)?620:0);
+  else whiteLight.intensity=220+reactive*260;
   renderer.render(scene,camera);
 }
 requestAnimationFrame(animate);
