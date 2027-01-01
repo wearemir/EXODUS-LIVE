@@ -146,7 +146,7 @@ const keyMaterial = new THREE.ShaderMaterial({
     color.g=mix(color.g,min(color.g,max(color.r,color.b)*1.04),spillAmount);
     float alpha=1.0-keyAmount;
     if(alpha<0.015) discard;
-    gl_FragColor=vec4(color*alpha,alpha);
+    gl_FragColor=vec4(color,alpha);
   }`,
   transparent:true,
   depthWrite:false,
