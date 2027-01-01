@@ -159,7 +159,7 @@ const keyMaterial = new THREE.ShaderMaterial({
 const djPlane = new THREE.Mesh(new THREE.PlaneGeometry(3.9,4.8),keyMaterial);
 djPlane.position.set(0,3.25,-2.05); scene.add(djPlane);
 
-let stream=null, audioStream=null, audioContext=null, analyser=null, audioData=null, energy=0, live=false;
+let stream=null, audioStream=null, audioContext=null, analyser=null, audioData=null, energy=0, fileAudioContext=null, fileAnalyser=null, fileAudioSource=null, fileAudioData=null, fileEnergy=0, fileAudioUrl=null, live=false;
 const $=id=>document.getElementById(id);
 async function refreshDevices(){
   try {
@@ -210,6 +210,49 @@ new ResizeObserver(resize).observe(canvas);
 $('start-camera').addEventListener('click',connectCamera);
 $('camera-select').addEventListener('change',connectCamera);
 $('start-audio').addEventListener('click',connectAudio);
+// Local audio-file player for testing lighting and show sync without a DJ input.
+const testAudio=$('test-audio');
+function updateFileAudioButtons(){
+  $('file-play').textContent=testAudio.paused?'PLAY':'PAUSE';
+  $('file-audio-status').textContent=testAudio.src?'Loaded: '+(testAudio.dataset.filename||'audio file'):'No audio file loaded';
+}
+$('file-audio-input').addEventListener('change',async e=>{
+  const file=e.target.files?.[0]; if(!file)return;
+  if(!file.type.startsWith('audio/')){$('file-audio-status').textContent='Please choose an audio file.';return;}
+  if(fileAudioUrl)URL.revokeObjectURL(fileAudioUrl);
+  fileAudioUrl=URL.createObjectURL(file);
+  testAudio.pause();testAudio.src=fileAudioUrl;testAudio.loop=$('file-loop').checked;
+  testAudio.dataset.filename=file.name;
+  try{
+    await new Promise((resolve,reject)=>{testAudio.onloadedmetadata=resolve;testAudio.onerror=()=>reject(new Error('This audio format could not be played.'));});
+    $('file-seek').max=Number.isFinite(testAudio.duration)?testAudio.duration:0;
+    $('file-seek').value=0;$('file-time').textContent='0:00 / '+formatAudioTime(testAudio.duration);
+    if(!fileAudioContext){
+      fileAudioContext=new AudioContext();
+      fileAnalyser=fileAudioContext.createAnalyser();fileAnalyser.fftSize=1024;fileAnalyser.smoothingTimeConstant=.72;
+      fileAudioSource=fileAudioContext.createMediaElementSource(testAudio);
+      fileAudioSource.connect(fileAnalyser);fileAnalyser.connect(fileAudioContext.destination);
+      fileAudioData=new Uint8Array(fileAnalyser.frequencyBinCount);
+    }
+    $('file-audio-status').textContent='Ready to test: '+file.name;
+    updateFileAudioButtons();
+  }catch(err){$('file-audio-status').textContent=err.message||'Could not load audio.';}
+});
+function formatAudioTime(value){if(!Number.isFinite(value))return '0:00';const n=Math.max(0,Math.floor(value));return Math.floor(n/60)+':'+String(n%60).padStart(2,'0');}
+$('file-play').addEventListener('click',async()=>{
+  if(!testAudio.src){$('file-audio-status').textContent='Import an audio file first.';return;}
+  try{if(fileAudioContext?.state==='suspended')await fileAudioContext.resume();if(testAudio.paused)await testAudio.play();else testAudio.pause();updateFileAudioButtons();}catch(err){$('file-audio-status').textContent='Playback failed: '+err.message;}
+});
+$('file-stop').addEventListener('click',()=>{testAudio.pause();testAudio.currentTime=0;updateFileAudioButtons();});
+$('file-loop').addEventListener('change',e=>testAudio.loop=e.target.checked);
+$('file-volume').addEventListener('input',e=>{testAudio.volume=Number(e.target.value)/100;$('file-volume-value').textContent=e.target.value+'%';});
+$('file-seek').addEventListener('input',e=>{if(Number.isFinite(testAudio.duration))testAudio.currentTime=Number(e.target.value);});
+testAudio.addEventListener('timeupdate',()=>{$('file-seek').value=testAudio.currentTime||0;$('file-time').textContent=formatAudioTime(testAudio.currentTime)+' / '+formatAudioTime(testAudio.duration);});
+testAudio.addEventListener('ended',updateFileAudioButtons);
+testAudio.addEventListener('pause',updateFileAudioButtons);
+testAudio.addEventListener('play',updateFileAudioButtons);
+$('file-clear').addEventListener('click',()=>{testAudio.pause();testAudio.removeAttribute('src');testAudio.load();if(fileAudioUrl)URL.revokeObjectURL(fileAudioUrl);fileAudioUrl=null;delete testAudio.dataset.filename;$('file-audio-input').value='';$('file-seek').value=0;$('file-seek').max=0;$('file-time').textContent='0:00 / 0:00';updateFileAudioButtons();});
+
 $('key-enabled').addEventListener('change',e=>keyMaterial.uniforms.uEnabled.value=e.target.checked?1:0);
 $('key-strength').addEventListener('input',e=>{keyMaterial.uniforms.uThreshold.value=+e.target.value;$('key-value').textContent=e.target.value});
 $('key-softness')?.addEventListener('input',e=>{keyMaterial.uniforms.uSoftness.value=+e.target.value;$('softness-value').textContent=e.target.value});
@@ -280,7 +323,9 @@ $('visual-clear').addEventListener('click',()=>{
 refreshDevices();
 function animate(t){
   requestAnimationFrame(animate);
-  if(analyser){analyser.getByteFrequencyData(audioData);let sum=0;for(let i=0;i<120;i++)sum+=audioData[i];energy=(sum/120)/255;$('audio-meter').style.width=Math.round(energy*100)+'%';}
+  if(analyser){analyser.getByteFrequencyData(audioData);let sum=0;for(let i=0;i<120;i++)sum+=audioData[i];energy=(sum/120)/255;}
+  if(fileAnalyser){fileAnalyser.getByteFrequencyData(fileAudioData);let sum=0;for(let i=0;i<120;i++)sum+=fileAudioData[i];fileEnergy=(sum/120)/255;}
+  $('audio-meter').style.width=Math.round(Math.max(energy,fileEnergy)*100)+'%';
   let videoReactive=0;
   if(customVisualActive && $('sync-video').checked && customVisualVideo.readyState>=2 && t-lastVisualSample>90){
     lastVisualSample=t;
@@ -297,7 +342,7 @@ function animate(t){
   visualBrightness+=(visualBrightnessTarget-visualBrightness)*.18;
   if(visualAnalyser && customVisualActive){visualAnalyser.getByteFrequencyData(visualAudioData);let total=0;for(let i=0;i<visualAudioData.length;i++)total+=visualAudioData[i];visualEnergy=(total/visualAudioData.length)/255;}
   const sensitivity=Number($('sync-sensitivity').value)/75;
-  const musicSync=$('sync-music').checked?energy:0;
+  const musicSync=$('sync-music').checked?Math.max(energy,fileEnergy):0;
   const visualSync=$('sync-video').checked&&customVisualActive?Math.max(visualEnergy,Math.max(0,visualBrightness-.35)*.8):0;
   const reactive=$('reactive').checked?Math.max(musicSync,visualSync)*sensitivity:0;
   $('sync-status').textContent=customVisualActive&&$('sync-video').checked?'Visual analysis active':$('sync-music').checked&&analyser?'Music analysis active':'Waiting for enabled sync source';
