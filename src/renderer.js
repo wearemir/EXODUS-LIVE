@@ -109,6 +109,19 @@ for(let i=0;i<14;i++) {
 const spotBeams=[];
 for(let i=0;i<6;i++) spotBeams.push(beam(-10+i*4,8,-5,(-8+i*3.2),.2,12,0xff273c,.1));
 
+// Low-cost smoke plumes built from translucent sprites, kept modest for older GPUs.
+const smokeGroup = new THREE.Group(); scene.add(smokeGroup);
+const smokePuffs = [];
+const smokeMaterial = new THREE.MeshBasicMaterial({color:0xaaa0a0,transparent:true,opacity:.11,depthWrite:false});
+for (let plume=0; plume<6; plume++) {
+  for (let i=0; i<9; i++) {
+    const puff = new THREE.Mesh(new THREE.SphereGeometry(1,8,6),smokeMaterial.clone());
+    puff.position.set((plume-2.5)*3.5+(Math.random()-.5)*.8, .5+i*.43, -3.7+(Math.random()-.5)*.5);
+    puff.scale.set(.45+Math.random()*.4,.55+Math.random()*.55,.35);
+    smokeGroup.add(puff); smokePuffs.push({mesh:puff,baseY:puff.position.y,phase:Math.random()*Math.PI*2});
+  }
+}
+
 // Live camera plane with chroma-key shader.
 const videoTexture = new THREE.VideoTexture(video);
 videoTexture.colorSpace = THREE.SRGBColorSpace;
@@ -180,6 +193,18 @@ $('spill-strength').addEventListener('input',e=>{keyMaterial.uniforms.uSpill.val
 $('light-intensity').addEventListener('input',e=>{$('light-value').textContent=e.target.value+'%';redLight.intensity=+e.target.value*2.1;warmLight.intensity=+e.target.value*1.6});
 $('go-live').addEventListener('click',()=>{live=!live;liveBadge.style.display=live?'block':'none';$('go-live').textContent=live?'END LIVE':'GO LIVE';statusText.textContent=live?'ON AIR':'STANDBY';statusDot.classList.toggle('on',live)});
 $('fullscreen').addEventListener('click',()=>document.querySelector('#stage-frame').requestFullscreen?.());
+$('crowd-enabled').addEventListener('change',e=>crowd.visible=e.target.checked);
+$('crowd-density').addEventListener('input',e=>{const v=+e.target.value/100;$('crowd-density-value').textContent=e.target.value+'%';crowd.scale.x=v;crowd.scale.z=v;});
+$('crowd-motion').addEventListener('input',e=>$('crowd-motion-value').textContent=e.target.value+'%');
+$('smoke-enabled').addEventListener('change',e=>smokeGroup.visible=e.target.checked);
+$('lasers-enabled').addEventListener('change',e=>{laserGroup.visible=e.target.checked;spotBeams.forEach(b=>b.visible=e.target.checked);});
+$('strobes-enabled').addEventListener('change',e=>whiteLight.intensity=e.target.checked?520:220);
+$('stage-preset').addEventListener('change',e=>{
+  const presets={industrial:[0xff172c,0xff6b35],warehouse:[0xb90d25,0x5d1020],inferno:[0xff3b12,0xffa13b]};
+  const [red,warm]=presets[e.target.value]||presets.industrial;
+  redLight.color.setHex(red);warmLight.color.setHex(warm);
+  ledGlow.color.setHex(warm);scene.fog.color.setHex(e.target.value==='inferno'?0x160906:0x08090d);
+});
 refreshDevices();
 function animate(t){
   requestAnimationFrame(animate);
@@ -215,7 +240,12 @@ function animate(t){
   sideScreens.forEach((panel,i)=>panel.material.color.setHSL(.98,.9,.18 + reactive*.3 + beat*.08));
   laserGroup.rotation.y=Math.sin(t*.00022)*.12;
   spotBeams.forEach((b,i)=>{b.rotation.z=Math.sin(t*.00045+i)*.08;});
-  crowd.children.forEach((p,i)=>{p.position.y=Math.max(0,Math.sin(t*.004+i*1.7)*.055+reactive*.12);});
+  const motion=Number($('crowd-motion').value)/75;
+  crowd.children.forEach((p,i)=>{p.position.y=Math.max(0,Math.sin(t*.004*motion+i*1.7)*.055*motion+reactive*.12*motion);});
+  smokePuffs.forEach(({mesh,baseY,phase})=>{mesh.position.y=baseY+((t*.00055+phase)%1)*1.8;mesh.position.x+=Math.sin(t*.0004+phase)*.0015;mesh.material.opacity=$('smoke-enabled').checked?.1:0;});
+  const strobe=$('strobes-enabled').checked;
+  if(strobe) whiteLight.intensity=220+(Math.sin(t*.035)>0.82?620:0);
+  else whiteLight.intensity=220;
   renderer.render(scene,camera);
 }
 requestAnimationFrame(animate);
