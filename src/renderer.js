@@ -210,48 +210,73 @@ new ResizeObserver(resize).observe(canvas);
 $('start-camera').addEventListener('click',connectCamera);
 $('camera-select').addEventListener('change',connectCamera);
 $('start-audio').addEventListener('click',connectAudio);
-// Local audio-file player for testing lighting and show sync without a DJ input.
+// Local playlist player for home testing and audio-reactive stage playback.
 const testAudio=$('test-audio');
+let playlist=[],currentTrack=-1;
+function formatAudioTime(value){if(!Number.isFinite(value))return '0:00';const n=Math.max(0,Math.floor(value));return Math.floor(n/60)+':'+String(n%60).padStart(2,'0');}
+function renderPlaylist(){
+  const list=$('playlist-list');list.innerHTML='';
+  playlist.forEach((track,index)=>{
+    const row=document.createElement('div');row.className='playlist-track'+(index===currentTrack?' active':'');
+    const play=document.createElement('button');play.type='button';play.className='track-name';play.textContent=(index+1)+'. '+track.name;play.title=track.name;play.addEventListener('click',()=>loadPlaylistTrack(index,true));
+    const remove=document.createElement('button');remove.type='button';remove.className='track-remove';remove.textContent='×';remove.title='Remove track';remove.addEventListener('click',()=>removePlaylistTrack(index));
+    row.append(play,remove);list.append(row);
+  });
+  $('playlist-count').textContent=playlist.length+' TRACK'+(playlist.length===1?'':'S');
+}
 function updateFileAudioButtons(){
   $('file-play').textContent=testAudio.paused?'PLAY':'PAUSE';
-  $('file-audio-status').textContent=testAudio.src?'Loaded: '+(testAudio.dataset.filename||'audio file'):'No audio file loaded';
+  $('file-audio-status').textContent=currentTrack>=0?'Now loaded: '+playlist[currentTrack].name:'Import tracks to build your playlist';
+  $('file-prev').disabled=currentTrack<=0;$('file-next').disabled=currentTrack<0||currentTrack>=playlist.length-1;
 }
-$('file-audio-input').addEventListener('change',async e=>{
-  const file=e.target.files?.[0]; if(!file)return;
-  if(!file.type.startsWith('audio/')){$('file-audio-status').textContent='Please choose an audio file.';return;}
-  if(fileAudioUrl)URL.revokeObjectURL(fileAudioUrl);
-  fileAudioUrl=URL.createObjectURL(file);
-  testAudio.pause();testAudio.src=fileAudioUrl;testAudio.loop=$('file-loop').checked;
-  testAudio.dataset.filename=file.name;
-  try{
-    await new Promise((resolve,reject)=>{testAudio.onloadedmetadata=resolve;testAudio.onerror=()=>reject(new Error('This audio format could not be played.'));});
+function loadPlaylistTrack(index,autoplay=false){
+  if(index<0||index>=playlist.length)return;
+  const wasPlaying=!testAudio.paused;currentTrack=index;testAudio.pause();testAudio.src=playlist[index].url;testAudio.loop=$('file-loop').checked;testAudio.load();
+  $('file-seek').value=0;$('file-seek').max=0;$('file-time').textContent='0:00 / 0:00';renderPlaylist();updateFileAudioButtons();
+  testAudio.onloadedmetadata=async()=>{
     $('file-seek').max=Number.isFinite(testAudio.duration)?testAudio.duration:0;
-    $('file-seek').value=0;$('file-time').textContent='0:00 / '+formatAudioTime(testAudio.duration);
-    if(!fileAudioContext){
-      fileAudioContext=new AudioContext();
-      fileAnalyser=fileAudioContext.createAnalyser();fileAnalyser.fftSize=1024;fileAnalyser.smoothingTimeConstant=.72;
-      fileAudioSource=fileAudioContext.createMediaElementSource(testAudio);
-      fileAudioSource.connect(fileAnalyser);fileAnalyser.connect(fileAudioContext.destination);
-      fileAudioData=new Uint8Array(fileAnalyser.frequencyBinCount);
-    }
-    $('file-audio-status').textContent='Ready to test: '+file.name;
-    updateFileAudioButtons();
-  }catch(err){$('file-audio-status').textContent=err.message||'Could not load audio.';}
+    $('file-time').textContent='0:00 / '+formatAudioTime(testAudio.duration);
+    if(autoplay||wasPlaying){try{if(fileAudioContext?.state==='suspended')await fileAudioContext.resume();await testAudio.play();}catch(err){$('file-audio-status').textContent='Playback failed: '+err.message;}}
+  };
+}
+$('file-audio-input').addEventListener('change',e=>{
+  const files=Array.from(e.target.files||[]);
+  const audioFiles=files.filter(file=>file.type.startsWith('audio/')||/\.(mp3|wav|flac|m4a|aac|ogg)$/i.test(file.name));
+  if(!audioFiles.length){$('file-audio-status').textContent='Please choose supported audio files.';return;}
+  audioFiles.forEach(file=>playlist.push({name:file.name,url:URL.createObjectURL(file)}));
+  if(!fileAudioContext){
+    fileAudioContext=new AudioContext();fileAnalyser=fileAudioContext.createAnalyser();fileAnalyser.fftSize=1024;fileAnalyser.smoothingTimeConstant=.72;
+    fileAudioSource=fileAudioContext.createMediaElementSource(testAudio);fileAudioSource.connect(fileAnalyser);fileAnalyser.connect(fileAudioContext.destination);
+    fileAudioData=new Uint8Array(fileAnalyser.frequencyBinCount);
+  }
+  if(currentTrack<0)loadPlaylistTrack(0,false);else{renderPlaylist();updateFileAudioButtons();}
+  $('file-audio-status').textContent=audioFiles.length+' track'+(audioFiles.length===1?'':'s')+' added to playlist.';e.target.value='';
 });
-function formatAudioTime(value){if(!Number.isFinite(value))return '0:00';const n=Math.max(0,Math.floor(value));return Math.floor(n/60)+':'+String(n%60).padStart(2,'0');}
 $('file-play').addEventListener('click',async()=>{
-  if(!testAudio.src){$('file-audio-status').textContent='Import an audio file first.';return;}
+  if(currentTrack<0){$('file-audio-status').textContent='Import an audio file first.';return;}
   try{if(fileAudioContext?.state==='suspended')await fileAudioContext.resume();if(testAudio.paused)await testAudio.play();else testAudio.pause();updateFileAudioButtons();}catch(err){$('file-audio-status').textContent='Playback failed: '+err.message;}
 });
 $('file-stop').addEventListener('click',()=>{testAudio.pause();testAudio.currentTime=0;updateFileAudioButtons();});
+$('file-prev').addEventListener('click',()=>loadPlaylistTrack(Math.max(0,currentTrack-1),true));
+$('file-next').addEventListener('click',()=>loadPlaylistTrack(Math.min(playlist.length-1,currentTrack+1),true));
 $('file-loop').addEventListener('change',e=>testAudio.loop=e.target.checked);
 $('file-volume').addEventListener('input',e=>{testAudio.volume=Number(e.target.value)/100;$('file-volume-value').textContent=e.target.value+'%';});
 $('file-seek').addEventListener('input',e=>{if(Number.isFinite(testAudio.duration))testAudio.currentTime=Number(e.target.value);});
 testAudio.addEventListener('timeupdate',()=>{$('file-seek').value=testAudio.currentTime||0;$('file-time').textContent=formatAudioTime(testAudio.currentTime)+' / '+formatAudioTime(testAudio.duration);});
-testAudio.addEventListener('ended',updateFileAudioButtons);
-testAudio.addEventListener('pause',updateFileAudioButtons);
-testAudio.addEventListener('play',updateFileAudioButtons);
-$('file-clear').addEventListener('click',()=>{testAudio.pause();testAudio.removeAttribute('src');testAudio.load();if(fileAudioUrl)URL.revokeObjectURL(fileAudioUrl);fileAudioUrl=null;delete testAudio.dataset.filename;$('file-audio-input').value='';$('file-seek').value=0;$('file-seek').max=0;$('file-time').textContent='0:00 / 0:00';updateFileAudioButtons();});
+testAudio.addEventListener('ended',()=>{if(!$('file-loop').checked&&currentTrack<playlist.length-1)loadPlaylistTrack(currentTrack+1,true);else updateFileAudioButtons();});
+testAudio.addEventListener('pause',updateFileAudioButtons);testAudio.addEventListener('play',updateFileAudioButtons);
+function removePlaylistTrack(index){
+  const wasCurrent=index===currentTrack;URL.revokeObjectURL(playlist[index].url);playlist.splice(index,1);
+  if(!playlist.length){testAudio.pause();testAudio.removeAttribute('src');testAudio.load();currentTrack=-1;}
+  else if(wasCurrent){testAudio.pause();currentTrack=-1;loadPlaylistTrack(Math.min(index,playlist.length-1),false);}
+  else if(index<currentTrack)currentTrack--;
+  renderPlaylist();updateFileAudioButtons();
+}
+$('file-clear').addEventListener('click',()=>{
+  testAudio.pause();testAudio.removeAttribute('src');testAudio.load();playlist.forEach(track=>URL.revokeObjectURL(track.url));playlist=[];currentTrack=-1;
+  $('file-audio-input').value='';$('file-seek').value=0;$('file-seek').max=0;$('file-time').textContent='0:00 / 0:00';renderPlaylist();updateFileAudioButtons();
+});
+renderPlaylist();updateFileAudioButtons();
 
 $('key-enabled').addEventListener('change',e=>keyMaterial.uniforms.uEnabled.value=e.target.checked?1:0);
 $('key-strength').addEventListener('input',e=>{keyMaterial.uniforms.uThreshold.value=+e.target.value;$('key-value').textContent=e.target.value});
