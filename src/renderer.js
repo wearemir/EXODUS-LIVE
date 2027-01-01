@@ -61,6 +61,10 @@ const ledTexture = new THREE.CanvasTexture(ledCanvas);
 ledTexture.colorSpace = THREE.SRGBColorSpace;
 const led = new THREE.Mesh(new THREE.PlaneGeometry(8.45,5.45), new THREE.MeshBasicMaterial({map:ledTexture}));
 led.position.set(0,5,-6.77); scene.add(led);
+let customVisualTexture=null, customVisualUrl=null, customVisualActive=false;
+const customVisualVideo=document.createElement('video');
+customVisualVideo.loop=true; customVisualVideo.muted=true; customVisualVideo.playsInline=true; customVisualVideo.preload='auto';
+customVisualVideo.addEventListener('ended',()=>{if($('visual-loop')?.checked){customVisualVideo.currentTime=0;customVisualVideo.play().catch(()=>{});}});
 const ledGlow = new THREE.PointLight(0xff321f, 85, 18); ledGlow.position.set(0,5,-4.8); scene.add(ledGlow);
 
 // Narrow side LED columns add scale without distracting from the central screen.
@@ -225,6 +229,40 @@ $('stage-preset').addEventListener('change',e=>{
   redLight.color.setHex(red);warmLight.color.setHex(warm);
   ledGlow.color.setHex(warm);scene.fog.color.setHex(e.target.value==='inferno'?0x160906:0x08090d);
 });
+$('visual-file').addEventListener('change',async e=>{
+  const file=e.target.files?.[0]; if(!file)return;
+  if(!file.type.startsWith('video/')){$('visual-status').textContent='Please choose a video file.';return;}
+  if(customVisualUrl)URL.revokeObjectURL(customVisualUrl);
+  customVisualUrl=URL.createObjectURL(file);
+  customVisualVideo.pause(); customVisualVideo.src=customVisualUrl;
+  customVisualVideo.loop=$('visual-loop').checked;
+  customVisualVideo.muted=!$('visual-audio').checked;
+  try{
+    await new Promise((resolve,reject)=>{
+      customVisualVideo.onloadeddata=resolve;
+      customVisualVideo.onerror=()=>reject(new Error('This video format could not be played.'));
+      customVisualVideo.load();
+    });
+    await customVisualVideo.play();
+    if(customVisualTexture)customVisualTexture.dispose();
+    customVisualTexture=new THREE.VideoTexture(customVisualVideo);
+    customVisualTexture.colorSpace=THREE.SRGBColorSpace;
+    led.material.map=customVisualTexture; led.material.color.setHex(0xffffff); led.material.needsUpdate=true;
+    sideScreens.forEach(panel=>{panel.material.map=customVisualTexture;panel.material.color.setHex(0xffffff);panel.material.needsUpdate=true;});
+    customVisualActive=true;
+    $('visual-status').textContent='Playing: '+file.name;
+  }catch(err){$('visual-status').textContent=err.message||'Could not play this video.';console.error(err);}
+});
+$('visual-loop').addEventListener('change',e=>{customVisualVideo.loop=e.target.checked;});
+$('visual-audio').addEventListener('change',e=>{customVisualVideo.muted=!e.target.checked;});
+$('visual-clear').addEventListener('click',()=>{
+  customVisualVideo.pause();customVisualVideo.removeAttribute('src');customVisualVideo.load();
+  if(customVisualUrl)URL.revokeObjectURL(customVisualUrl);customVisualUrl=null;
+  if(customVisualTexture){customVisualTexture.dispose();customVisualTexture=null;}
+  customVisualActive=false;led.material.map=ledTexture;led.material.needsUpdate=true;
+  sideScreens.forEach(panel=>{panel.material.map=null;panel.material.color.setHex(0x9c101d);panel.material.needsUpdate=true;});
+  $('visual-file').value='';$('visual-status').textContent='Using built-in EXODUS visuals';
+});
 refreshDevices();
 function animate(t){
   requestAnimationFrame(animate);
@@ -234,9 +272,10 @@ function animate(t){
   redLight.intensity=Number($('light-intensity').value)*2.1*pulse;
   warmLight.intensity=Number($('light-intensity').value)*1.45*(1+reactive);
   ledGlow.intensity=45+reactive*180;
-  // Draw a pulsing industrial waveform on the main LED wall.
+  // Draw built-in LED artwork only when a user video is not loaded.
   const beat = .5 + .5 * Math.sin(t * .006);
   const ctx = ledCtx;
+  if(!customVisualActive){
   ctx.fillStyle = '#090609'; ctx.fillRect(0,0,1024,640);
   const glow = 0.35 + reactive * 1.8 + beat * .25;
   const gradient = ctx.createRadialGradient(512,320,20,512,320,520);
@@ -257,7 +296,8 @@ function animate(t){
   ctx.fillStyle = '#ff5738'; ctx.font = 'bold 24px Arial'; ctx.letterSpacing = '12px';
   ctx.fillText('LIVE • INDUSTRIAL STAGE',512,405);
   ledTexture.needsUpdate = true;
-  sideScreens.forEach((panel,i)=>panel.material.color.setHSL(.98,.9,.18 + reactive*.3 + beat*.08));
+  }
+  if(!customVisualActive) sideScreens.forEach((panel,i)=>panel.material.color.setHSL(.98,.9,.18 + reactive*.3 + beat*.08));
   laserGroup.rotation.y=Math.sin(t*.00022)*.12;
   spotBeams.forEach((b,i)=>{b.rotation.z=Math.sin(t*.00045+i)*.08;});
   const motion=Number($('crowd-motion').value)/75;
