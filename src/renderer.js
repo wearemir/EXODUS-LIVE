@@ -61,7 +61,7 @@ const ledTexture = new THREE.CanvasTexture(ledCanvas);
 ledTexture.colorSpace = THREE.SRGBColorSpace;
 const led = new THREE.Mesh(new THREE.PlaneGeometry(8.45,5.45), new THREE.MeshBasicMaterial({map:ledTexture}));
 led.position.set(0,5,-6.77); scene.add(led);
-let customVisualTexture=null, customVisualUrl=null, customVisualActive=false, visualAnalyser=null, visualAudioContext=null, visualAudioData=null, visualEnergy=0, lastVisualSample=0, visualBrightness=0, visualBrightnessTarget=0;
+let customVisualTexture=null, customVisualUrl=null, customVisualActive=false, visualAnalyser=null, visualAudioContext=null, visualSource=null, visualAudioData=null, visualEnergy=0, lastVisualSample=0, visualBrightness=0, visualBrightnessTarget=0;
 const customVisualVideo=document.createElement('video');
 customVisualVideo.loop=true; customVisualVideo.muted=true; customVisualVideo.playsInline=true; customVisualVideo.preload='auto';
 customVisualVideo.addEventListener('ended',()=>{if($('visual-loop')?.checked){customVisualVideo.currentTime=0;customVisualVideo.play().catch(()=>{});}});
@@ -244,13 +244,19 @@ $('visual-file').addEventListener('change',async e=>{
       customVisualVideo.load();
     });
     await customVisualVideo.play();
-    if(visualAudioContext && visualAudioContext.state!=='closed') await visualAudioContext.close();
-    visualAudioContext=new AudioContext();
-    const visualSource=visualAudioContext.createMediaElementSource(customVisualVideo);
-    visualAnalyser=visualAudioContext.createAnalyser(); visualAnalyser.fftSize=512; visualAnalyser.smoothingTimeConstant=.72;
-    visualSource.connect(visualAnalyser);
-    if($('visual-audio').checked) visualSource.connect(visualAudioContext.destination);
-    visualAudioData=new Uint8Array(visualAnalyser.frequencyBinCount);
+    // A media element can only be wrapped by createMediaElementSource once.
+    // Keep the source alive when users replace visuals and switch audio on/off.
+    if(!visualAudioContext){
+      visualAudioContext=new AudioContext();
+      visualAnalyser=visualAudioContext.createAnalyser();
+      visualAnalyser.fftSize=512;
+      visualAnalyser.smoothingTimeConstant=.72;
+      visualSource=visualAudioContext.createMediaElementSource(customVisualVideo);
+      visualSource.connect(visualAnalyser);
+      visualSource.connect(visualAudioContext.destination);
+      visualAudioData=new Uint8Array(visualAnalyser.frequencyBinCount);
+    }
+    if(visualAudioContext.state==='suspended') await visualAudioContext.resume();
     if(customVisualTexture)customVisualTexture.dispose();
     customVisualTexture=new THREE.VideoTexture(customVisualVideo);
     customVisualTexture.colorSpace=THREE.SRGBColorSpace;
@@ -261,7 +267,7 @@ $('visual-file').addEventListener('change',async e=>{
   }catch(err){$('visual-status').textContent=err.message||'Could not play this video.';console.error(err);}
 });
 $('visual-loop').addEventListener('change',e=>{customVisualVideo.loop=e.target.checked;});
-$('visual-audio').addEventListener('change',e=>{customVisualVideo.muted=!e.target.checked;if(visualAudioContext)visualAudioContext.resume().catch(()=>{});});
+$('visual-audio').addEventListener('change',e=>{customVisualVideo.muted=!e.target.checked;if(visualAudioContext && visualAudioContext.state==='suspended')visualAudioContext.resume().catch(()=>{});});
 $('sync-sensitivity').addEventListener('input',e=>$('sync-sensitivity-value').textContent=e.target.value+'%');
 $('visual-clear').addEventListener('click',()=>{
   customVisualVideo.pause();customVisualVideo.removeAttribute('src');customVisualVideo.load();
