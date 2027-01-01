@@ -126,12 +126,31 @@ for (let plume=0; plume<6; plume++) {
 const videoTexture = new THREE.VideoTexture(video);
 videoTexture.colorSpace = THREE.SRGBColorSpace;
 const keyMaterial = new THREE.ShaderMaterial({
-  uniforms:{uVideo:{value:videoTexture},uEnabled:{value:1},uThreshold:{value:.32},uSpill:{value:.35}},
+  uniforms:{
+    uVideo:{value:videoTexture},
+    uEnabled:{value:1},
+    uThreshold:{value:.32},
+    uSoftness:{value:.12},
+    uSpill:{value:.35}
+  },
   vertexShader:`varying vec2 vUv; void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0);}`,
-  fragmentShader:`uniform sampler2D uVideo; uniform float uEnabled; uniform float uThreshold; uniform float uSpill; varying vec2 vUv;
-  void main(){vec4 c=texture2D(uVideo,vUv); float green=max(0.0,c.g-max(c.r,c.b)); float key=smoothstep(uThreshold,uThreshold+0.12,green)*uEnabled;
-  float spill=clamp((c.g-max(c.r,c.b))*uSpill,0.0,0.35); c.g-=spill; if(key>0.97) discard; gl_FragColor=vec4(c.rgb,1.0-key);}`,
-  transparent:true, depthWrite:false, side:THREE.DoubleSide
+  fragmentShader:`uniform sampler2D uVideo; uniform float uEnabled; uniform float uThreshold; uniform float uSoftness; uniform float uSpill; varying vec2 vUv;
+  void main(){
+    vec4 sampleColor=texture2D(uVideo,vUv);
+    vec3 color=sampleColor.rgb;
+    // Chroma key uses green-channel dominance, with a soft transition to retain hair and motion edges.
+    float greenDominance=color.g-max(color.r,color.b);
+    float keyAmount=smoothstep(uThreshold,uThreshold+max(uSoftness,0.005),greenDominance)*uEnabled;
+    // Desaturate green contamination around partially keyed edges to reduce the green halo.
+    float spillAmount=clamp((greenDominance-uThreshold*0.35)*uSpill,0.0,0.8)*uEnabled;
+    color.g=mix(color.g,min(color.g,max(color.r,color.b)*1.04),spillAmount);
+    float alpha=1.0-keyAmount;
+    if(alpha<0.015) discard;
+    gl_FragColor=vec4(color*alpha,alpha);
+  }`,
+  transparent:true,
+  depthWrite:false,
+  side:THREE.DoubleSide
 });
 const djPlane = new THREE.Mesh(new THREE.PlaneGeometry(3.9,4.8),keyMaterial);
 djPlane.position.set(0,3.25,-2.05); scene.add(djPlane);
@@ -189,6 +208,7 @@ $('camera-select').addEventListener('change',connectCamera);
 $('start-audio').addEventListener('click',connectAudio);
 $('key-enabled').addEventListener('change',e=>keyMaterial.uniforms.uEnabled.value=e.target.checked?1:0);
 $('key-strength').addEventListener('input',e=>{keyMaterial.uniforms.uThreshold.value=+e.target.value;$('key-value').textContent=e.target.value});
+$('key-softness')?.addEventListener('input',e=>{keyMaterial.uniforms.uSoftness.value=+e.target.value;$('softness-value').textContent=e.target.value});
 $('spill-strength').addEventListener('input',e=>{keyMaterial.uniforms.uSpill.value=+e.target.value;$('spill-value').textContent=e.target.value});
 $('light-intensity').addEventListener('input',e=>{$('light-value').textContent=e.target.value+'%';redLight.intensity=+e.target.value*2.1;warmLight.intensity=+e.target.value*1.6});
 $('go-live').addEventListener('click',()=>{live=!live;liveBadge.style.display=live?'block':'none';$('go-live').textContent=live?'END LIVE':'GO LIVE';statusText.textContent=live?'ON AIR':'STANDBY';statusDot.classList.toggle('on',live)});
