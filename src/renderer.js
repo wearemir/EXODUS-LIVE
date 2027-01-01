@@ -125,24 +125,49 @@ djPlane.position.set(0,3.25,-2.05); scene.add(djPlane);
 
 let stream=null, audioStream=null, audioContext=null, analyser=null, audioData=null, energy=0, live=false;
 const $=id=>document.getElementById(id);
-async function refreshCameras(){
-  try { const devices=await navigator.mediaDevices.enumerateDevices(); const cams=devices.filter(d=>d.kind==='videoinput'); $('camera-select').innerHTML='<option value="">Select camera…</option>'+cams.map((d,i)=>`<option value="${d.deviceId}">${d.label||'Camera '+(i+1)}</option>`).join(''); if(cams.length===1)$('camera-select').value=cams[0].deviceId; } catch(e){}
+async function refreshDevices(){
+  try {
+    const devices=await navigator.mediaDevices.enumerateDevices();
+    const cameraSelect=$('camera-select'), audioSelect=$('audio-select');
+    const selectedCamera=cameraSelect.value, selectedAudio=audioSelect.value;
+    const cams=devices.filter(d=>d.kind==='videoinput');
+    const inputs=devices.filter(d=>d.kind==='audioinput');
+    cameraSelect.innerHTML='<option value="">Default camera</option>'+cams.map((d,i)=>`<option value="${d.deviceId}">${d.label||'Camera '+(i+1)}</option>`).join('');
+    audioSelect.innerHTML='<option value="">Default audio input</option>'+inputs.map((d,i)=>`<option value="${d.deviceId}">${d.label||'Audio input '+(i+1)}</option>`).join('');
+    if(cams.some(d=>d.deviceId===selectedCamera)) cameraSelect.value=selectedCamera;
+    else if(cams.length===1) cameraSelect.value=cams[0].deviceId;
+    if(inputs.some(d=>d.deviceId===selectedAudio)) audioSelect.value=selectedAudio;
+  } catch(e){ console.warn('Could not enumerate media devices',e); }
 }
 async function connectCamera(){
   try {
     if(stream) stream.getTracks().forEach(t=>t.stop());
     const id=$('camera-select').value;
     stream=await navigator.mediaDevices.getUserMedia({video:{deviceId:id?{exact:id}:undefined,width:{ideal:1920},height:{ideal:1080},frameRate:{ideal:30,max:30}},audio:false});
-    video.srcObject=stream; await video.play(); message.classList.add('hidden'); statusText.textContent='CAMERA CONNECTED'; statusDot.classList.add('on'); await refreshCameras();
-  } catch(e){ message.textContent='CAMERA ACCESS FAILED — CHECK WINDOWS CAMERA PERMISSIONS'; console.error(e); }
+    video.srcObject=stream; await video.play(); message.classList.add('hidden'); statusText.textContent='CAMERA CONNECTED'; statusDot.classList.add('on'); await refreshDevices();
+  } catch(e){ message.textContent='CAMERA ACCESS FAILED — CHECK WINDOWS CAMERA PERMISSIONS'; statusText.textContent='CAMERA UNAVAILABLE'; statusDot.classList.remove('on'); console.error('Camera connection failed:',e); }
 }
 async function connectAudio(){
   try {
-    audioStream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false},video:false});
-    audioContext=new AudioContext(); analyser=audioContext.createAnalyser(); analyser.fftSize=1024;
-    audioContext.createMediaStreamSource(audioStream).connect(analyser); audioData=new Uint8Array(analyser.frequencyBinCount);
-    $('audio-status').textContent='Music input connected'; $('start-audio').textContent='MUSIC CONNECTED';
-  } catch(e){ $('audio-status').textContent='Audio input unavailable — select a permitted input in Windows.'; console.error(e); }
+    if(audioStream) audioStream.getTracks().forEach(t=>t.stop());
+    if(audioContext && audioContext.state!=='closed') await audioContext.close();
+    const deviceId=$('audio-select').value;
+    audioStream=await navigator.mediaDevices.getUserMedia({audio:{
+      deviceId:deviceId?{exact:deviceId}:undefined,
+      echoCancellation:false,noiseSuppression:false,autoGainControl:false
+    },video:false});
+    audioContext=new AudioContext(); await audioContext.resume();
+    analyser=audioContext.createAnalyser(); analyser.fftSize=1024; analyser.smoothingTimeConstant=.72;
+    audioContext.createMediaStreamSource(audioStream).connect(analyser);
+    audioData=new Uint8Array(analyser.frequencyBinCount);
+    $('audio-status').textContent='Audio input connected — use a DJ output/line input for best results.';
+    $('start-audio').textContent='MUSIC CONNECTED';
+    await refreshDevices();
+  } catch(e){
+    $('audio-status').textContent='Audio input unavailable — check Windows permissions or choose another input.';
+    $('start-audio').textContent='CONNECT MUSIC';
+    console.error('Audio connection failed:',e);
+  }
 }
 function resize(){const w=canvas.clientWidth,h=canvas.clientHeight;renderer.setSize(w,h,false);camera.aspect=w/h;camera.updateProjectionMatrix();}
 new ResizeObserver(resize).observe(canvas);
@@ -155,7 +180,7 @@ $('spill-strength').addEventListener('input',e=>{keyMaterial.uniforms.uSpill.val
 $('light-intensity').addEventListener('input',e=>{$('light-value').textContent=e.target.value+'%';redLight.intensity=+e.target.value*2.1;warmLight.intensity=+e.target.value*1.6});
 $('go-live').addEventListener('click',()=>{live=!live;liveBadge.style.display=live?'block':'none';$('go-live').textContent=live?'END LIVE':'GO LIVE';statusText.textContent=live?'ON AIR':'STANDBY';statusDot.classList.toggle('on',live)});
 $('fullscreen').addEventListener('click',()=>document.querySelector('#stage-frame').requestFullscreen?.());
-refreshCameras();
+refreshDevices();
 function animate(t){
   requestAnimationFrame(animate);
   if(analyser){analyser.getByteFrequencyData(audioData);let sum=0;for(let i=0;i<120;i++)sum+=audioData[i];energy=(sum/120)/255;$('audio-meter').style.width=Math.round(energy*100)+'%';}
