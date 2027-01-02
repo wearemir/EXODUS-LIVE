@@ -158,6 +158,20 @@ const keyMaterial = new THREE.ShaderMaterial({
 });
 const djPlane = new THREE.Mesh(new THREE.PlaneGeometry(3.9,4.8),keyMaterial);
 djPlane.position.set(0,3.25,-2.05); scene.add(djPlane);
+const cameraFrameDefaults={x:0,y:3.25,width:1,height:1};
+function updateCameraFrame(){
+  const width=Number($('camera-width').value)/100,height=Number($('camera-height').value)/100;
+  const x=Number($('camera-x').value),y=Number($('camera-y').value);
+  djPlane.scale.set(width,height,1);djPlane.position.x=x;djPlane.position.y=y;
+  $('camera-width-value').textContent=Math.round(width*100)+'%';
+  $('camera-height-value').textContent=Math.round(height*100)+'%';
+  $('camera-x-value').textContent=x.toFixed(1);$('camera-y-value').textContent=y.toFixed(1);
+}
+['camera-width','camera-height','camera-x','camera-y'].forEach(id=>$(id).addEventListener('input',updateCameraFrame));
+$('camera-reset').addEventListener('click',()=>{
+  $('camera-width').value=100;$('camera-height').value=100;$('camera-x').value=0;$('camera-y').value=3.3;updateCameraFrame();
+});
+
 
 let stream=null, audioStream=null, audioContext=null, analyser=null, audioData=null, energy=0, fileAudioContext=null, fileAnalyser=null, fileAudioSource=null, fileAudioData=null, fileEnergy=0, fileAudioUrl=null, live=false;
 const $=id=>document.getElementById(id);
