@@ -1,30 +1,45 @@
 # EXODUS CONTROL BRIDGE — Unreal Editor Python
-# Run this script from Unreal's Python console or execute it as an Editor Utility Python script.
-# Requires the built-in Python Editor Script Plugin.
+# Run in Unreal's Python console. Requires the Python Editor Script Plugin.
 import unreal
-import os, json, time, threading
+import os, json, time
 
 ROOT = os.path.join(os.path.expanduser("~"), "Documents", "EXODUS-Control-Bridge")
-QUEUE = os.path.join(ROOT, "commands.jsonl")
+COMMANDS = os.path.join(ROOT, "commands")
+RESULTS = os.path.join(ROOT, "results")
 STATUS = os.path.join(ROOT, "status.json")
-os.makedirs(ROOT, exist_ok=True)
-_running = True
-_seen = set()
+os.makedirs(COMMANDS, exist_ok=True)
+os.makedirs(RESULTS, exist_ok=True)
+_poll_elapsed = 0.0
+_callback_handle = None
 
-def _write_status(message="Ready"):
-    data = {"running": True, "message": message, "level": unreal.EditorLevelLibrary.get_editor_world().get_name() if unreal.EditorLevelLibrary.get_editor_world() else None, "updated_at": time.time()}
-    with open(STATUS, "w", encoding="utf-8") as f: json.dump(data, f)
+def _atomic_json(path, data):
+    temp = path + ".tmp"
+    with open(temp, "w", encoding="utf-8") as handle:
+        json.dump(data, handle)
+    os.replace(temp, path)
+
+def _write_status(message="Connected"):
+    try:
+        world = unreal.EditorLevelLibrary.get_editor_world()
+        level = world.get_name() if world else None
+    except Exception:
+        level = None
+    _atomic_json(STATUS, {"running": True, "message": message, "level": level, "updated_at": time.time()})
 
 def _find_actor(label):
     for actor in unreal.EditorLevelLibrary.get_all_level_actors():
-        if actor.get_actor_label() == label: return actor
+        if actor.get_actor_label() == label:
+            return actor
     return None
 
 def _spawn_light(args, spot=False):
     cls = unreal.SpotLight if spot else unreal.PointLight
-    actor = unreal.EditorLevelLibrary.spawn_actor_from_class(cls, unreal.Vector(float(args["x"]),float(args["y"]),float(args["z"])), unreal.Rotator(0,0,0))
+    actor = unreal.EditorLevelLibrary.spawn_actor_from_class(cls, unreal.Vector(float(args["x"]), float(args["y"]), float(args["z"])), unreal.Rotator(0, 0, 0))
+    if not actor:
+        raise RuntimeError("Unreal could not create the light actor")
     actor.set_actor_label(str(args["name"]))
-    component = actor.get_component_by_class(unreal.SpotLightComponent if spot else unreal.PointLightComponent)
+    component_cls = unreal.SpotLightComponent if spot else unreal.PointLightComponent
+    component = actor.get_component_by_class(component_cls)
     if component:
         component.set_editor_property("intensity", float(args.get("intensity", 5000)))
         if spot:
@@ -34,52 +49,73 @@ def _spawn_light(args, spot=False):
 
 def _execute(cmd):
     action, args = cmd["command"], cmd.get("args", {})
-    if action == "create_point_light": return _spawn_light(args, False)
-    if action == "create_spot_light": return _spawn_light(args, True)
+    if action == "create_point_light":
+        return _spawn_light(args, False)
+    if action == "create_spot_light":
+        return _spawn_light(args, True)
     if action == "create_cube":
-        actor = unreal.EditorLevelLibrary.spawn_actor_from_class(unreal.StaticMeshActor, unreal.Vector(float(args["x"]),float(args["y"]),float(args["z"])), unreal.Rotator(0,0,0))
+        actor = unreal.EditorLevelLibrary.spawn_actor_from_class(unreal.StaticMeshActor, unreal.Vector(float(args["x"]), float(args["y"]), float(args["z"])), unreal.Rotator(0, 0, 0))
+        if not actor:
+            raise RuntimeError("Unreal could not create the cube actor")
         actor.set_actor_label(str(args["name"]))
         mesh = unreal.EditorAssetLibrary.load_asset("/Engine/BasicShapes/Cube")
+        if not mesh:
+            raise RuntimeError("Unreal basic cube mesh could not be loaded")
         actor.static_mesh_component.set_static_mesh(mesh)
-        s=float(args.get("scale",1)); actor.set_actor_scale3d(unreal.Vector(s,s,s))
+        scale = float(args.get("scale", 1))
+        actor.set_actor_scale3d(unreal.Vector(scale, scale, scale))
         return actor.get_actor_label()
     if action == "set_actor_transform":
-        actor=_find_actor(str(args["name"]))
-        if not actor: raise RuntimeError("Actor not found: "+str(args["name"]))
-        actor.set_actor_location(unreal.Vector(float(args["x"]),float(args["y"]),float(args["z"])),False,True)
-        if "yaw" in args: actor.set_actor_rotation(unreal.Rotator(0,float(args["yaw"]),0),False)
+        actor = _find_actor(str(args["name"]))
+        if not actor:
+            raise RuntimeError("Actor not found: " + str(args["name"]))
+        actor.set_actor_location(unreal.Vector(float(args["x"]), float(args["y"]), float(args["z"])), False, True)
+        if "yaw" in args:
+            actor.set_actor_rotation(unreal.Rotator(0, float(args["yaw"]), 0), False)
         if "scale" in args:
-            s=float(args["scale"]); actor.set_actor_scale3d(unreal.Vector(s,s,s))
+            scale = float(args["scale"])
+            actor.set_actor_scale3d(unreal.Vector(scale, scale, scale))
         return actor.get_actor_label()
     if action == "save_level":
-        unreal.EditorLevelLibrary.save_current_level()
+        if not unreal.EditorLevelLibrary.save_current_level():
+            raise RuntimeError("Unreal did not confirm that the level was saved")
         return "Level saved"
-    raise RuntimeError("Unsupported command: "+str(action))
+    raise RuntimeError("Unsupported command: " + str(action))
 
 def _poll(delta_time):
-    # This callback runs on Unreal's editor thread, so editor APIs are safe here.
+    global _poll_elapsed
+    _poll_elapsed += float(delta_time)
+    if _poll_elapsed < 0.5:
+        return True
+    _poll_elapsed = 0.0
     try:
-        if os.path.exists(QUEUE):
-            with open(QUEUE,"r",encoding="utf-8") as f: lines=f.readlines()
-            for line in lines:
+        names = sorted(name for name in os.listdir(COMMANDS) if name.endswith(".json"))
+        for name in names:
+            command_path = os.path.join(COMMANDS, name)
+            try:
+                with open(command_path, "r", encoding="utf-8") as handle:
+                    cmd = json.load(handle)
+                command_id = str(cmd["id"])
                 try:
-                    cmd=json.loads(line)
-                    command_id=cmd.get("id")
-                    if not command_id or command_id in _seen: continue
-                    _seen.add(command_id)
-                    result=_execute(cmd)
-                    _write_status("Completed "+cmd["command"]+": "+str(result))
-                    unreal.log("[EXODUS BRIDGE] "+str(result))
+                    message = str(_execute(cmd))
+                    result = {"id": command_id, "ok": True, "message": message, "completed_at": time.time()}
+                    unreal.log("[EXODUS BRIDGE] " + message)
                 except Exception as exc:
-                    _write_status("Command failed: "+str(exc))
-                    unreal.log_error("[EXODUS BRIDGE] "+str(exc))
-            if len(lines)>100:
-                open(QUEUE,"w",encoding="utf-8").close()
+                    result = {"id": command_id, "ok": False, "error": str(exc), "completed_at": time.time()}
+                    unreal.log_error("[EXODUS BRIDGE] " + str(exc))
+                _atomic_json(os.path.join(RESULTS, command_id + ".json"), result)
+            except Exception as exc:
+                unreal.log_error("[EXODUS BRIDGE] Could not process " + name + ": " + str(exc))
+            finally:
+                try:
+                    os.remove(command_path)
+                except OSError:
+                    pass
     except Exception as exc:
-        unreal.log_error("[EXODUS BRIDGE] "+str(exc))
+        unreal.log_error("[EXODUS BRIDGE] Poll failed: " + str(exc))
     _write_status("Connected — polling commands")
     return True
 
 _write_status("Connected — waiting for commands")
-unreal.register_slate_post_tick_callback(_poll)
-unreal.log("[EXODUS BRIDGE] Started. MCP server can now queue approved editor actions.")
+_callback_handle = unreal.register_slate_post_tick_callback(_poll)
+unreal.log("[EXODUS BRIDGE] Started. Commands will be checked twice per second.")
