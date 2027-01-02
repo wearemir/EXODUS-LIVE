@@ -208,7 +208,7 @@ async function connectAudio(){
       echoCancellation:false,noiseSuppression:false,autoGainControl:false
     },video:false});
     audioContext=new AudioContext(); await audioContext.resume();
-    analyser=audioContext.createAnalyser(); analyser.fftSize=1024; analyser.smoothingTimeConstant=.72;
+    analyser=audioContext.createAnalyser(); analyser.fftSize=2048; analyser.smoothingTimeConstant=.68;
     audioContext.createMediaStreamSource(audioStream).connect(analyser);
     audioData=new Uint8Array(analyser.frequencyBinCount);
     $('audio-status').textContent='Audio input connected — use a DJ output/line input for best results.';
@@ -260,7 +260,7 @@ $('file-audio-input').addEventListener('change',e=>{
   if(!audioFiles.length){$('file-audio-status').textContent='Please choose supported audio files.';return;}
   audioFiles.forEach(file=>playlist.push({name:file.name,url:URL.createObjectURL(file)}));
   if(!fileAudioContext){
-    fileAudioContext=new AudioContext();fileAnalyser=fileAudioContext.createAnalyser();fileAnalyser.fftSize=1024;fileAnalyser.smoothingTimeConstant=.72;
+    fileAudioContext=new AudioContext();fileAnalyser=fileAudioContext.createAnalyser();fileAnalyser.fftSize=2048;fileAnalyser.smoothingTimeConstant=.68;
     fileAudioSource=fileAudioContext.createMediaElementSource(testAudio);fileAudioSource.connect(fileAnalyser);fileAnalyser.connect(fileAudioContext.destination);
     fileAudioData=new Uint8Array(fileAnalyser.frequencyBinCount);
   }
@@ -370,12 +370,40 @@ $('logo-file').addEventListener('change',e=>{
 });
 $('logo-clear').addEventListener('click',()=>{if(stageLogoUrl)URL.revokeObjectURL(stageLogoUrl);stageLogo=null;stageLogoUrl=null;$('logo-file').value='';$('logo-status').textContent='Using EXODUS branding';});
 refreshDevices();
+// Split the incoming spectrum into musical bands. These values drive different
+// stage systems instead of making every effect respond to one volume number.
+function bandLevel(data, sampleRate, fftSize, lowHz, highHz){
+  if(!data?.length)return 0;
+  const hzPerBin=sampleRate/fftSize;
+  const first=Math.max(1,Math.floor(lowHz/hzPerBin));
+  const last=Math.min(data.length-1,Math.ceil(highHz/hzPerBin));
+  let total=0,count=0;
+  for(let i=first;i<=last;i++){total+=data[i];count++;}
+  return count?total/count/255:0;
+}
+let liveBands={sub:0,bass:0,mids:0,highs:0},testBands={sub:0,bass:0,mids:0,highs:0};
+let previousBass=0,kickHit=0;
+function analyseBands(analyserNode,data){
+  if(!analyserNode||!data)return {sub:0,bass:0,mids:0,highs:0,energy:0};
+  analyserNode.getByteFrequencyData(data);
+  const rate=analyserNode.context.sampleRate,size=analyserNode.fftSize;
+  const sub=bandLevel(data,rate,size,25,60);
+  const bass=bandLevel(data,rate,size,60,250);
+  const mids=bandLevel(data,rate,size,250,2500);
+  const highs=bandLevel(data,rate,size,2500,10000);
+  return {sub,bass,mids,highs,energy:sub*.25+bass*.4+mids*.23+highs*.12};
+}
 function animate(t){
   requestAnimationFrame(animate);
-  if(analyser){analyser.getByteFrequencyData(audioData);let sum=0;for(let i=0;i<120;i++)sum+=audioData[i];energy=(sum/120)/255;}
-  if(fileAnalyser){fileAnalyser.getByteFrequencyData(fileAudioData);let sum=0;for(let i=0;i<120;i++)sum+=fileAudioData[i];fileEnergy=(sum/120)/255;}
+  liveBands=analyseBands(analyser,audioData);
+  testBands=analyseBands(fileAnalyser,fileAudioData);
+  energy=liveBands.energy;fileEnergy=testBands.energy;
   const liveInputActive=!!(analyser&&audioStream?.getAudioTracks().some(track=>track.readyState==='live'&&track.enabled));
+  const activeBands=liveInputActive?liveBands:(testAudio&&!testAudio.paused?testBands:{sub:0,bass:0,mids:0,highs:0});
   const activeInputLevel=liveInputActive?energy:(testAudio&&!testAudio.paused?fileEnergy:0);
+  const bassRise=Math.max(0,activeBands.bass-previousBass);
+  kickHit=Math.max(kickHit*.78,Math.min(1,bassRise*5.5));
+  previousBass=activeBands.bass;
   $('audio-meter').style.width=Math.round(activeInputLevel*100)+'%';
   let videoReactive=0;
   if(customVisualActive && $('sync-video').checked && customVisualVideo.readyState>=2 && t-lastVisualSample>90){
@@ -393,15 +421,14 @@ function animate(t){
   visualBrightness+=(visualBrightnessTarget-visualBrightness)*.18;
   if(visualAnalyser && customVisualActive){visualAnalyser.getByteFrequencyData(visualAudioData);let total=0;for(let i=0;i<visualAudioData.length;i++)total+=visualAudioData[i];visualEnergy=(total/visualAudioData.length)/255;}
   const sensitivity=Number($('sync-sensitivity').value)/75;
-  const liveInputActive=!!(analyser&&audioStream?.getAudioTracks().some(track=>track.readyState==='live'&&track.enabled));
   const musicSync=$('sync-music').checked?(liveInputActive?energy:(!testAudio.paused?fileEnergy:0)):0;
   const visualSync=$('sync-video').checked&&customVisualActive?Math.max(visualEnergy,Math.max(0,visualBrightness-.35)*.8):0;
   const reactive=$('reactive').checked?Math.max(musicSync,visualSync)*sensitivity:0;
   $('sync-status').textContent=liveInputActive&&$('sync-music').checked?'LIVE AUDIO INPUT — REAL-TIME ANALYSIS':!liveInputActive&&!testAudio.paused&&$('sync-music').checked?'TEST TRACK ANALYSIS ACTIVE':customVisualActive&&$('sync-video').checked?'Visual analysis active':'Waiting for enabled sync source';
   const pulse=1+reactive*2.6;
-  redLight.intensity=Number($('light-intensity').value)*2.1*pulse;
-  warmLight.intensity=Number($('light-intensity').value)*1.45*(1+reactive);
-  ledGlow.intensity=45+reactive*180;
+  redLight.intensity=Number($('light-intensity').value)*2.1*pulse*(1+activeBands.sub*.65);
+  warmLight.intensity=Number($('light-intensity').value)*1.45*(1+reactive+activeBands.mids*.35);
+  ledGlow.intensity=45+reactive*130+activeBands.bass*150+activeBands.highs*45;
   // Draw built-in LED artwork only when a user video is not loaded.
   const beat = .5 + .5 * Math.sin(t * .006);
   const ctx = ledCtx;
@@ -433,16 +460,16 @@ function animate(t){
   ledTexture.needsUpdate = true;
   }
   if(!customVisualActive) sideScreens.forEach((panel,i)=>panel.material.color.setHSL(.98,.9,.18 + reactive*.3 + beat*.08));
-  const syncPulse=Math.min(1.8,reactive*1.8);
+  const syncPulse=Math.min(2.2,reactive*1.25+kickHit*1.1);
   laserGroup.rotation.y=Math.sin(t*(.00016+syncPulse*.00055))*(.12+syncPulse*.16);
   laserGroup.rotation.x=Math.sin(t*(.00012+syncPulse*.0004))*(.025+syncPulse*.07);
-  spotBeams.forEach((b,i)=>{b.rotation.z=Math.sin(t*(.00028+syncPulse*.0007)+i*1.3)*(.08+syncPulse*.18);});
+  spotBeams.forEach((b,i)=>{b.rotation.z=Math.sin(t*(.00028+syncPulse*.0007)+i*1.3)*(.08+syncPulse*.18+activeBands.mids*.05);});
+  // Kick transients trigger short, punchy white flashes; high frequencies add sharper accents.
+  if($('strobes-enabled').checked) whiteLight.intensity=220+kickHit*720+activeBands.highs*160;
+  else whiteLight.intensity=220+reactive*180+kickHit*260;
   const motion=Number($('crowd-motion').value)/75;
   crowd.children.forEach((p,i)=>{p.position.y=Math.max(0,Math.sin(t*.004*motion+i*1.7)*.055*motion+reactive*.12*motion);});
   smokePuffs.forEach(({mesh,baseY,phase})=>{mesh.position.y=baseY+((t*.00055+phase)%1)*1.8;mesh.position.x+=Math.sin(t*.0004+phase)*.0015;mesh.material.opacity=$('smoke-enabled').checked?.1:0;});
-  const strobe=$('strobes-enabled').checked;
-  if(strobe) whiteLight.intensity=220+(Math.sin(t*(.012+reactive*.09))>(.92-reactive*.12)?620:0);
-  else whiteLight.intensity=220+reactive*260;
   renderer.render(scene,camera);
 }
 requestAnimationFrame(animate);
