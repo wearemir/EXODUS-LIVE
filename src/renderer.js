@@ -374,7 +374,9 @@ function animate(t){
   requestAnimationFrame(animate);
   if(analyser){analyser.getByteFrequencyData(audioData);let sum=0;for(let i=0;i<120;i++)sum+=audioData[i];energy=(sum/120)/255;}
   if(fileAnalyser){fileAnalyser.getByteFrequencyData(fileAudioData);let sum=0;for(let i=0;i<120;i++)sum+=fileAudioData[i];fileEnergy=(sum/120)/255;}
-  $('audio-meter').style.width=Math.round(Math.max(energy,fileEnergy)*100)+'%';
+  const liveInputActive=!!(analyser&&audioStream?.getAudioTracks().some(track=>track.readyState==='live'&&track.enabled));
+  const activeInputLevel=liveInputActive?energy:(testAudio&&!testAudio.paused?fileEnergy:0);
+  $('audio-meter').style.width=Math.round(activeInputLevel*100)+'%';
   let videoReactive=0;
   if(customVisualActive && $('sync-video').checked && customVisualVideo.readyState>=2 && t-lastVisualSample>90){
     lastVisualSample=t;
@@ -391,10 +393,11 @@ function animate(t){
   visualBrightness+=(visualBrightnessTarget-visualBrightness)*.18;
   if(visualAnalyser && customVisualActive){visualAnalyser.getByteFrequencyData(visualAudioData);let total=0;for(let i=0;i<visualAudioData.length;i++)total+=visualAudioData[i];visualEnergy=(total/visualAudioData.length)/255;}
   const sensitivity=Number($('sync-sensitivity').value)/75;
-  const musicSync=$('sync-music').checked?Math.max(energy,fileEnergy):0;
+  const liveInputActive=!!(analyser&&audioStream?.getAudioTracks().some(track=>track.readyState==='live'&&track.enabled));
+  const musicSync=$('sync-music').checked?(liveInputActive?energy:(!testAudio.paused?fileEnergy:0)):0;
   const visualSync=$('sync-video').checked&&customVisualActive?Math.max(visualEnergy,Math.max(0,visualBrightness-.35)*.8):0;
   const reactive=$('reactive').checked?Math.max(musicSync,visualSync)*sensitivity:0;
-  $('sync-status').textContent=customVisualActive&&$('sync-video').checked?'Visual analysis active':$('sync-music').checked&&analyser?'Music analysis active':'Waiting for enabled sync source';
+  $('sync-status').textContent=liveInputActive&&$('sync-music').checked?'LIVE AUDIO INPUT — REAL-TIME ANALYSIS':!liveInputActive&&!testAudio.paused&&$('sync-music').checked?'TEST TRACK ANALYSIS ACTIVE':customVisualActive&&$('sync-video').checked?'Visual analysis active':'Waiting for enabled sync source';
   const pulse=1+reactive*2.6;
   redLight.intensity=Number($('light-intensity').value)*2.1*pulse;
   warmLight.intensity=Number($('light-intensity').value)*1.45*(1+reactive);
