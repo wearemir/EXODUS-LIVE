@@ -56,37 +56,30 @@ def _execute(cmd):
         return "Level saved"
     raise RuntimeError("Unsupported command: "+str(action))
 
-def _poll():
-    global _running
-    while _running:
-        try:
-            if os.path.exists(QUEUE):
-                with open(QUEUE,"r",encoding="utf-8") as f: lines=f.readlines()
-                pending=[]
-                for line in lines:
-                    try:
-                        cmd=json.loads(line)
-                        if cmd.get("id") in _seen: continue
-                        _seen.add(cmd.get("id"))
-                        # Editor APIs must execute on the editor thread; enqueue via Slate ticker.
-                        def run(c=cmd):
-                            try:
-                                result=_execute(c)
-                                _write_status("Completed "+c["command"]+": "+str(result))
-                                unreal.log("[EXODUS BRIDGE] "+str(result))
-                            except Exception as exc:
-                                _write_status("Command failed: "+str(exc))
-                                unreal.log_error("[EXODUS BRIDGE] "+str(exc))
-                            return False
-                        unreal.register_slate_post_tick_callback(lambda delta, fn=run: fn())
-                    except Exception as exc: unreal.log_error("[EXODUS BRIDGE] Invalid queue item: "+str(exc))
-                # Keep queue bounded; IDs are de-duplicated in this session.
-                if len(lines)>100: open(QUEUE,"w",encoding="utf-8").close()
-        except Exception as exc: unreal.log_error("[EXODUS BRIDGE] "+str(exc))
-        _write_status("Connected — polling commands")
-        time.sleep(0.5)
+def _poll(delta_time):
+    # This callback runs on Unreal's editor thread, so editor APIs are safe here.
+    try:
+        if os.path.exists(QUEUE):
+            with open(QUEUE,"r",encoding="utf-8") as f: lines=f.readlines()
+            for line in lines:
+                try:
+                    cmd=json.loads(line)
+                    command_id=cmd.get("id")
+                    if not command_id or command_id in _seen: continue
+                    _seen.add(command_id)
+                    result=_execute(cmd)
+                    _write_status("Completed "+cmd["command"]+": "+str(result))
+                    unreal.log("[EXODUS BRIDGE] "+str(result))
+                except Exception as exc:
+                    _write_status("Command failed: "+str(exc))
+                    unreal.log_error("[EXODUS BRIDGE] "+str(exc))
+            if len(lines)>100:
+                open(QUEUE,"w",encoding="utf-8").close()
+    except Exception as exc:
+        unreal.log_error("[EXODUS BRIDGE] "+str(exc))
+    _write_status("Connected — polling commands")
+    return True
 
-thread = threading.Thread(target=_poll, daemon=True)
-thread.start()
 _write_status("Connected — waiting for commands")
+unreal.register_slate_post_tick_callback(_poll)
 unreal.log("[EXODUS BRIDGE] Started. MCP server can now queue approved editor actions.")
