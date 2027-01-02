@@ -61,6 +61,7 @@ const ledTexture = new THREE.CanvasTexture(ledCanvas);
 ledTexture.colorSpace = THREE.SRGBColorSpace;
 const led = new THREE.Mesh(new THREE.PlaneGeometry(8.45,5.45), new THREE.MeshBasicMaterial({map:ledTexture}));
 led.position.set(0,5,-6.77); scene.add(led);
+let stageLogo=null,stageLogoUrl=null;
 let customVisualTexture=null, customVisualUrl=null, customVisualActive=false, visualAnalyser=null, visualAudioContext=null, visualSource=null, visualAudioData=null, visualEnergy=0, lastVisualSample=0, visualBrightness=0, visualBrightnessTarget=0;
 const customVisualVideo=document.createElement('video');
 customVisualVideo.loop=true; customVisualVideo.muted=true; customVisualVideo.playsInline=true; customVisualVideo.preload='auto';
@@ -359,6 +360,15 @@ $('visual-clear').addEventListener('click',()=>{
   sideScreens.forEach(panel=>{panel.material.map=null;panel.material.color.setHex(0x9c101d);panel.material.needsUpdate=true;});
   $('visual-file').value='';$('visual-status').textContent='Using built-in EXODUS visuals';
 });
+$('logo-file').addEventListener('change',e=>{
+  const file=e.target.files?.[0];if(!file)return;
+  if(!/^image\/(png|jpeg|webp|svg\+xml)$/.test(file.type)){$('logo-status').textContent='Choose a PNG, JPG, WebP or SVG image.';return;}
+  const nextUrl=URL.createObjectURL(file),image=new Image();
+  image.onload=()=>{if(stageLogoUrl)URL.revokeObjectURL(stageLogoUrl);stageLogo=image;stageLogoUrl=nextUrl;$('logo-status').textContent='Loaded: '+file.name;};
+  image.onerror=()=>{URL.revokeObjectURL(nextUrl);$('logo-status').textContent='Could not load this logo image.';};
+  image.src=nextUrl;
+});
+$('logo-clear').addEventListener('click',()=>{if(stageLogoUrl)URL.revokeObjectURL(stageLogoUrl);stageLogo=null;stageLogoUrl=null;$('logo-file').value='';$('logo-status').textContent='Using EXODUS branding';});
 refreshDevices();
 function animate(t){
   requestAnimationFrame(animate);
@@ -409,7 +419,12 @@ function animate(t){
   }
   ctx.restore();
   ctx.fillStyle = '#fff1e9'; ctx.textAlign = 'center'; ctx.font = '900 104px Arial';
-  ctx.fillText('EXODUS',512,350);
+  if(stageLogo){
+    const maxW=680,maxH=250,ratio=Math.min(maxW/stageLogo.width,maxH/stageLogo.height);
+    const logoW=stageLogo.width*ratio,logoH=stageLogo.height*ratio;
+    ctx.save();ctx.shadowColor='rgba(255,65,35,.75)';ctx.shadowBlur=28;
+    ctx.drawImage(stageLogo,512-logoW/2,315-logoH/2,logoW,logoH);ctx.restore();
+  }else{ctx.fillText('EXODUS',512,350);}
   ctx.fillStyle = '#ff5738'; ctx.font = 'bold 24px Arial'; ctx.letterSpacing = '12px';
   ctx.fillText('LIVE • INDUSTRIAL STAGE',512,405);
   ledTexture.needsUpdate = true;
